@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}Connect {{ app_name }} · {{ site_name }}{% endblock %}
+
+{% block content %}
+  <div class="card narrow">
+    <h2>Connect {{ app_name }}?</h2>
+    <p><strong>{{ app_name }}</strong> wants to use {{ site_name }} as <strong>{{ user.get_full_name }}</strong>. It will be able to:</p>
+    <ul class="small">
+      {% if is_parent %}
+        <li>see the schedule, hours, vacation, trips, contract terms and pay</li>
+        <li>change days and the plan, evenings and overnights, trips and public holidays</li>
+        <li>add, approve, decline and remove vacation</li>
+        <li>pay out hours and correct the time account</li>
+      {% else %}
+        <li>see your schedule, hours, vacation and trips</li>
+        <li>enter and confirm your hours, sick days, evenings, overnights and trips</li>
+        <li>request vacation</li>
+      {% endif %}
+    </ul>
+    <p class="muted small">It can't change people or contract terms. Everyone sees what it changes. You can disconnect it at any time under Assistants. It returns to <strong>{{ redirect_host }}</strong>.</p>
+    <form method="post" class="stack">
+      {% csrf_token %}
+      <button class="wide" type="submit" name="allow" value="1">Allow</button>
+      <button class="wide ghost" type="submit" name="deny" value="1">Cancel</button>
+    </form>
+  </div>
+{% endblock %}

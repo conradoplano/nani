@@ -86,6 +86,12 @@ class TripForm(forms.ModelForm):
             "km": forms.NumberInput(attrs={"inputmode": "decimal", "step": "0.1", "min": "0"}),
         }
 
+    def clean_km(self):
+        km = self.cleaned_data["km"]
+        if km < 0:
+            raise forms.ValidationError("Kilometres can't be negative.")
+        return km
+
 
 class HolidayForm(forms.ModelForm):
     class Meta:

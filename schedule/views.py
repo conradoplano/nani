@@ -1,12 +1,9 @@
-import logging
 from datetime import date, timedelta
 from functools import wraps
 
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.core.mail import send_mail
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -15,13 +12,12 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import User
 
-from . import engine, notify
+from . import engine, services
 from .forms import (
     AdjustmentForm, BulkPlanForm, ContractForm, DayForm, ExtraForm, HolidayForm, PersonForm, TripForm, VacationForm,
 )
 from .models import Adjustment, Contract, Day, Extra, Holiday, Trip, Vacation
-
-logger = logging.getLogger(__name__)
+from .notify import site_url
 
 
 def parent_required(view):
@@ -49,20 +45,6 @@ def _month_bounds(year, month):
     prev_month = first - timedelta(days=1)
     next_month = first + timedelta(days=32)
     return first, prev_month.replace(day=1), next_month.replace(day=1)
-
-
-def notify_users(users, subject, body):
-    recipients = [u.email for u in users if u.email]
-    if not recipients:
-        return
-    try:
-        send_mail(f"[{settings.SITE_NAME}] {subject}", body, settings.DEFAULT_FROM_EMAIL, recipients)
-    except Exception:  # A notification must never break the request.
-        logger.exception("Could not send notification %r", subject)
-
-
-def _parents():
-    return User.objects.filter(role=User.Role.PARENT, is_active=True)
 
 
 # --- weeks & days ---------------------------------------------------------
@@ -180,27 +162,14 @@ def day_edit(request, day):
     can_confirm = info.can_confirm
 
     if request.method == "POST" and "confirm" in request.POST and can_confirm:
-        record.actual_start, record.actual_end = info.planned
-        record.updated_by = request.user
-        record.save()
+        services.confirm_days([info], request.user)
         messages.success(request, f"Confirmed {day:%a %d.%m.} as planned.")
         return _redirect_back(request, "schedule:week_of", day=day.isoformat())
 
     form = DayForm(request.POST or None, instance=record, initial=initial, is_parent=is_parent)
 
     if request.method == "POST" and form.is_valid():
-        before = notify.snapshot(day, day)
-        record = form.save(commit=False)
-        # Don't store the default times, so later contract changes still apply to this day.
-        if default_plan and (record.planned_start, record.planned_end) == default_plan:
-            record.planned_start = record.planned_end = None
-        if record.is_blank:
-            if record.pk:
-                record.delete()
-        else:
-            record.updated_by = request.user
-            record.save()
-        notify.plan_changed(request, before)
+        services.save_day(form, request.user, site_url(request))
         messages.success(request, f"Saved {day:%a %d.%m.}")
         return _redirect_back(request, "schedule:week_of", day=day.isoformat())
 
@@ -219,11 +188,7 @@ def day_edit(request, day):
 def confirm_all(request):
     """Confirm every past day that has no times yet as worked as planned."""
     days = engine.days_to_confirm()
-    for info in days:
-        record = info.record or Day(date=info.date)
-        record.actual_start, record.actual_end = info.planned
-        record.updated_by = request.user
-        record.save()
+    services.confirm_days(days, request.user)
     messages.success(request, f"Confirmed {len(days)} day{'s' if len(days) != 1 else ''} as planned.")
     return _redirect_back(request, "schedule:week")
 
@@ -243,9 +208,7 @@ def extra_edit(request, pk=None):
         initial.update(start="19:00", end="23:00")
     form = ExtraForm(request.POST or None, instance=extra, initial=initial)
     if request.method == "POST" and form.is_valid():
-        extra = form.save(commit=False)
-        extra.updated_by = request.user
-        extra.save()
+        extra = services.save_extra(form, request.user)
         messages.success(request, f"Saved {extra.get_kind_display().lower()} on {extra.date:%a %d.%m.}")
         return redirect("schedule:week_of", day=extra.date.isoformat())
     return render(request, "schedule/extra.html", {"form": form, "extra": extra})
@@ -264,24 +227,8 @@ def vacation(request):
 
     form = VacationForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        vac = form.save(commit=False)
-        vac.requested_by = request.user
-        if request.user.is_parent:
-            vac.status = Vacation.Status.APPROVED
-            vac.decided_by = request.user
-            vac.decided_at = timezone.now()
-        vac.save()
-        days = engine.vacation_workdays(vac.start_date, vac.end_date)
-        if vac.status == Vacation.Status.PENDING:
-            notify_users(
-                _parents(),
-                "Vacation request",
-                f"{request.user} asked for vacation from {vac.start_date:%d.%m.%Y} to {vac.end_date:%d.%m.%Y} "
-                f"({days} working days).\n\n{vac.note}\n\n{request.build_absolute_uri(reverse('schedule:vacation'))}",
-            )
-            messages.success(request, "Request sent.")
-        else:
-            messages.success(request, "Vacation added.")
+        vac = services.add_vacation(form, request.user, site_url(request))
+        messages.success(request, "Request sent." if vac.status == Vacation.Status.PENDING else "Vacation added.")
         return redirect(f"{reverse('schedule:vacation')}?year={vac.start_date.year}")
 
     vacations = Vacation.objects.filter(start_date__year__lte=year, end_date__year__gte=year)
@@ -306,26 +253,13 @@ def vacation_action(request, pk):
     back = f"{reverse('schedule:vacation')}?year={vac.start_date.year}"
 
     if action == "cancel":
-        own_pending = vac.requested_by_id == request.user.pk and vac.status == Vacation.Status.PENDING
-        if not (request.user.is_parent or own_pending):
-            raise PermissionDenied
-        vac.delete()
+        services.remove_vacation(vac, request.user)
         messages.success(request, "Vacation removed.")
         return redirect(back)
 
-    if action not in ("approve", "reject") or not request.user.is_parent:
+    if action not in ("approve", "reject"):
         raise PermissionDenied
-    vac.status = Vacation.Status.APPROVED if action == "approve" else Vacation.Status.REJECTED
-    vac.decided_by = request.user
-    vac.decided_at = timezone.now()
-    vac.save()
-    if vac.requested_by and vac.requested_by != request.user:
-        notify_users(
-            [vac.requested_by],
-            f"Vacation {vac.get_status_display().lower()}",
-            f"Your vacation from {vac.start_date:%d.%m.%Y} to {vac.end_date:%d.%m.%Y} "
-            f"was {vac.get_status_display().lower()} by {request.user}.",
-        )
+    services.decide_vacation(vac, request.user, approve=action == "approve")
     messages.success(request, f"Vacation {vac.get_status_display().lower()}.")
     return redirect(back)
 
@@ -341,17 +275,13 @@ def trips(request, year=None, month=None):
 
     form = TripForm(request.POST or None, initial={"date": today})
     if request.method == "POST" and form.is_valid():
-        trip = form.save(commit=False)
-        trip.updated_by = request.user
-        trip.save()
+        trip = services.save_trip(form, request.user)
         messages.success(request, "Trip saved.")
         return _redirect_back(
             request, "schedule:trips_month", trip_day=trip.date, year=trip.date.year, month=trip.date.month
         )
 
     summary_trips = Trip.objects.filter(date__year=year, date__month=month)
-    contract = Contract.objects.filter(start_date__lte=first).first() or Contract.objects.last()
-    total_km = sum(t.km for t in summary_trips)
     return render(
         request,
         "schedule/trips.html",
@@ -361,8 +291,8 @@ def trips(request, year=None, month=None):
             "month": first,
             "prev": prev_month,
             "next": next_month,
-            "total_km": total_km,
-            "total_amount": engine.money(total_km * contract.km_rate) if contract else None,
+            "total_km": sum(t.km for t in summary_trips),
+            "total_amount": engine.mileage_pay(summary_trips),
         },
     )
 
@@ -377,9 +307,7 @@ def trip_edit(request, pk):
         return redirect(back)
     form = TripForm(request.POST or None, instance=trip)
     if request.method == "POST" and form.is_valid():
-        trip = form.save(commit=False)
-        trip.updated_by = request.user
-        trip.save()
+        trip = services.save_trip(form, request.user)
         messages.success(request, "Trip saved.")
         return redirect("schedule:trips_month", year=trip.date.year, month=trip.date.month)
     return render(request, "schedule/trip_edit.html", {"form": form, "trip": trip, "back": back})
@@ -395,26 +323,19 @@ def plan(request):
     holiday_form = HolidayForm(request.POST if "holiday" in request.POST else None)
 
     if bulk.is_bound and bulk.is_valid():
-        before = notify.snapshot(bulk.cleaned_data["start"], bulk.cleaned_data["end"])
-        changed = _apply_plan(bulk.cleaned_data, request.user)
-        notify.plan_changed(request, before)
-        messages.success(request, f"Updated {changed} day{'s' if changed != 1 else ''}.")
+        changed, _ = services.plan_days(bulk, request.user, site_url(request))
+        messages.success(request, f"Updated {len(changed)} day{'s' if len(changed) != 1 else ''}.")
         return redirect("schedule:week_of", day=bulk.cleaned_data["start"].isoformat())
 
     if holiday_form.is_bound and holiday_form.is_valid():
-        day = holiday_form.cleaned_data["date"]
-        before = notify.snapshot(day, day)
-        holiday = holiday_form.save()
-        notify.plan_changed(request, before)
+        holiday, _ = services.add_holiday(holiday_form, request.user, site_url(request))
         messages.success(request, f"Added {holiday}.")
         return redirect("schedule:plan")
 
     if request.method == "POST" and "delete_holiday" in request.POST:
         holiday = Holiday.objects.filter(pk=request.POST["delete_holiday"]).first()
         if holiday:
-            before = notify.snapshot(holiday.date, holiday.date)
-            holiday.delete()
-            notify.plan_changed(request, before)
+            services.remove_holiday(holiday, request.user, site_url(request))
         messages.success(request, "Holiday removed.")
         return redirect("schedule:plan")
 
@@ -427,37 +348,6 @@ def plan(request):
             "holidays": Holiday.objects.filter(date__gte=today.replace(month=1, day=1)),
         },
     )
-
-
-def _apply_plan(data, user):
-    """Apply a bulk plan to every matching day. Logged times are kept."""
-    action = data["action"]
-    changed = 0
-    for info in engine.compute_days(data["start"], data["end"]):
-        if info.contract is None:
-            continue
-        if not data["include_weekends"] and info.date.weekday() not in info.contract.workday_numbers:
-            continue
-        record = info.record or Day(date=info.date)
-        if action == BulkPlanForm.NOT_NEEDED:
-            record.kind = Day.Kind.NOT_NEEDED
-            record.planned_start = record.planned_end = None
-        elif action == BulkPlanForm.TIMES:
-            record.kind = Day.Kind.REGULAR
-            record.planned_start, record.planned_end = data["planned_start"], data["planned_end"]
-        else:
-            record.kind = Day.Kind.REGULAR
-            record.planned_start = record.planned_end = None
-        if data["note"] or action == BulkPlanForm.RESET:
-            record.note = data["note"]
-        if record.is_blank:
-            if record.pk:
-                record.delete()
-        else:
-            record.updated_by = user
-            record.save()
-        changed += 1
-    return changed
 
 
 # --- admin screen (parents) -----------------------------------------------
@@ -521,13 +411,7 @@ def month(request, year=None, month=None):
         messages.success(request, "Adjustment removed.")
         return redirect("schedule:month_of", year=year, month=month)
     if request.method == "POST" and form.is_valid():
-        Adjustment.objects.create(
-            date=form.cleaned_data["date"],
-            minutes=form.minutes,
-            paid_out=form.cleaned_data["kind"] == AdjustmentForm.PAYOUT,
-            note=form.cleaned_data["note"],
-            created_by=request.user,
-        )
+        services.add_adjustment(form, request.user)
         messages.success(request, "Adjustment saved.")
         d = form.cleaned_data["date"]
         return redirect("schedule:month_of", year=d.year, month=d.month)

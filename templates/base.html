@@ -22,8 +22,10 @@
         <div class="who">
           {% if is_parent %}
             {% with name=request.resolver_match.url_name %}
-            <a href="{% url 'schedule:manage' %}" class="{% if name == 'manage' or name == 'person' or name == 'person_new' or name == 'contract' or name == 'contract_new' %}on{% endif %}">Admin</a>
+            <a href="{% url 'schedule:manage' %}" class="{% if name == 'manage' or name == 'person' or name == 'person_new' or name == 'contract' or name == 'contract_new' or name == 'assistants' %}on{% endif %}">Admin</a>
             {% endwith %}
+          {% else %}
+            <a href="{% url 'connect:assistants' %}">Assistants</a>
           {% endif %}
           <form method="post" action="{% url 'accounts:logout' %}" class="inline">
             {% csrf_token %}<button type="submit" class="link">Log out</button>

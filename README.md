@@ -59,6 +59,33 @@ A day affects the balance once it is in the past, or as soon as times are logged
 All contract values (times, rates, allowance) are on the **Admin** page (top bar, parents only), which also
 manages people. New terms (e.g. a raise) are added from the date they apply; earlier months keep the old ones.
 
+## Assistants (Claude, ChatGPT...)
+
+Nani is an MCP server, so an assistant that supports MCP connectors can use it: "what do we pay for November?",
+"we don't need care from the 21st to the 23rd", "I worked until 20:00 yesterday".
+
+- **Connect:** the Assistants page (parents: Admin → Assistants; nanny: top bar) shows the address, e.g.
+  `https://nani.example.com/mcp`. In Claude: Settings → Connectors → Add custom connector, paste the address, Connect.
+  The assistant opens Nani: log in with the emailed code and allow it.
+- **Rights:** it acts as the person who connected it. The nanny's assistant has fewer tools and never sees pay.
+  People and contract terms can only be changed in the app.
+- **Same rules as the app:** tools validate with the app's forms, change data through `schedule/services.py` like the
+  web pages (including the emails) and take all figures from `engine.py`.
+
+| | Tools |
+|---|---|
+| Look up | `get_overview`, `get_days`, `get_trips`, `get_vacation`; parents: `get_month`, `get_holidays` |
+| Days | `confirm_days`, `edit_day` (worked times, sick, note); parents: `plan_days`, `add_holiday`, `remove_holiday` |
+| Evenings and overnights | `add_engagement`, `change_engagement`, `remove_engagement` |
+| Trips | `add_trip`, `change_trip`, `remove_trip` |
+| Vacation | `add_vacation`, `remove_vacation`; parents: `decide_vacation` |
+| Time account (parents) | `adjust_time_account`, `remove_adjustment` |
+
+- **Disconnect** on the Assistants page (parents can disconnect anyone's). Deactivating a person stops their assistants.
+  Each connection may make 120 calls a minute.
+- When a rule of the app changes, check `INSTRUCTIONS` in `connect/mcp.py` and the descriptions in `connect/tools.py`:
+  they are all an assistant knows about how Nani works.
+
 ## Login
 
 There are no passwords. A user enters their email and gets a six-digit code (valid 10 minutes).
@@ -138,6 +165,8 @@ environment variables in the NAS project and never in git.
 
 - `config/` – settings (all configured through environment variables), URLs, WSGI
 - `accounts/` – email-based user model with parent/nanny roles, login codes, `adduser` command
-- `schedule/` – contract, days, extras, vacation, trips, holidays; `engine.py` holds all balance/pay rules
+- `schedule/` – contract, days, extras, vacation, trips, holidays; `engine.py` holds all balance/pay rules,
+  `services.py` the changes shared by the web pages and the assistant tools
+- `connect/` – assistants: the MCP endpoint (`mcp.py`), its tools (`tools.py`) and OAuth (`oauth.py`)
 - `core/` – health check, web app manifest, service worker
 - `templates/`, `static/` – base template, CSS, icons

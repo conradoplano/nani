@@ -235,3 +235,6 @@ table.kv tr.total td { font-weight: 700; }
 table.kv tr.sub td:first-child { padding-left: 1rem; }
 table.kv tr.to-confirm-row td { color: var(--neg); }
 table.kv tr.to-confirm-row a { color: var(--neg); }
+
+/* The address for assistants: one tap selects all of it. */
+.copy-url { display: block; overflow-wrap: anywhere; padding: .5rem .75rem; background: var(--accent-soft); border-radius: 8px; user-select: all; }

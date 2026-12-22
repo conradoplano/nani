@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "accounts",
     "core",
     "schedule",
+    "connect",
 ]
 
 SITE_NAME = os.environ.get("SITE_NAME", "Nani")

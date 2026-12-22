@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Assistants · {{ site_name }}{% endblock %}
+
+{% block content %}
+  {% if is_parent %}<p><a href="{% url 'schedule:manage' %}">‹ Admin</a></p>{% endif %}
+  <h2>Assistants</h2>
+
+  <section class="card">
+    <p>Use {{ site_name }} from Claude, ChatGPT or another assistant that supports MCP: add a custom connector with this address, then log in and allow it.</p>
+    <p><code class="copy-url">{{ mcp_url }}</code></p>
+    <p class="muted small">
+      {% if is_parent %}It can do what you can do here, except changing people and contract terms.
+      {% else %}It can do what you can do here: enter hours, evenings and trips, and request vacation.{% endif %}
+    </p>
+  </section>
+
+  <section class="card">
+    <h3>Connected</h3>
+    <ul class="plain-list">
+      {% for c in connections %}
+        <li class="line">
+          <span>
+            <strong>{{ c.client }}</strong>
+            <br><span class="muted small">{{ c.user.get_short_name }} · connected {{ c.created_at|date:"j M Y" }}{% if c.last_used_at %} · last used {{ c.last_used_at|timesince }} ago{% endif %}</span>
+          </span>
+          <form method="post" action="{% url 'connect:connection_remove' c.pk %}" class="inline" data-confirm="Disconnect {{ c.client }}?">
+            {% csrf_token %}<button type="submit" class="link danger">Disconnect</button>
+          </form>
+        </li>
+      {% empty %}
+        <li class="muted">None yet.</li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endblock %}

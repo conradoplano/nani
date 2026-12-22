@@ -52,26 +52,30 @@ def snapshot(start, end):
     return {d.date: describe(d) for d in engine.compute_days(start, end)}
 
 
-def plan_changed(request, before):
-    """Compares the days in `before` with how they look now and emails the nanny the differences."""
-    if not before or not settings.PLAN_EMAILS or not request.user.is_parent:
-        return
+def plan_changed(user, before, base_url):
+    """Compares the days in `before` with how they look now and emails the nanny the differences
+    if it was a parent who changed them. Returns whether an email was sent."""
+    if not before or not settings.PLAN_EMAILS or not user.is_parent:
+        return False
     after = snapshot(min(before), max(before))
     changes = [(day, after.get(day), was) for day, was in sorted(before.items()) if after.get(day) != was]
     if not changes:
-        return
+        return False
 
     lines = [f"  {day:%a %d %b}: {now or 'no contract'} (was {was or 'no contract'})" for day, now, was in changes]
     first = changes[0][0]
-    link = site_url(request) + reverse("schedule:week_of", args=[first.isoformat()])
+    link = base_url + reverse("schedule:week_of", args=[first.isoformat()])
+    sent = False
     for nanny in User.objects.filter(role=User.Role.NANNY, is_active=True).exclude(email=""):
         body = (
             f"Hi {nanny.get_short_name()},\n\n"
-            f"{request.user.get_short_name()} updated the plan:\n\n"
+            f"{user.get_short_name()} updated the plan:\n\n"
             + "\n".join(lines)
             + f"\n\nSee it in {settings.SITE_NAME}:\n{link}\n"
         )
         try:
             send_mail(f"[{settings.SITE_NAME}] Plan updated", body, settings.DEFAULT_FROM_EMAIL, [nanny.email])
+            sent = True
         except Exception:  # A notification must never break the request.
             logger.exception("Could not email plan changes to %s", nanny.email)
+    return sent

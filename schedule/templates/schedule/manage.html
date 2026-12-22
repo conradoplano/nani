@@ -55,6 +55,14 @@
     <p class="muted small">For a raise or different hours, add new terms from the date they apply; earlier months keep the old ones.</p>
   </section>
 
+  <section class="card">
+    <div class="line">
+      <h3>Assistants</h3>
+      <a class="btn ghost" href="{% url 'connect:assistants' %}">Open</a>
+    </div>
+    <p class="muted small">Use {{ site_name }} from Claude, ChatGPT or another assistant, and see which ones are connected.</p>
+  </section>
+
   {% if user.is_staff %}
     <p class="center small"><a href="{% url 'admin:index' %}">Technical admin (Django) ›</a></p>
   {% endif %}

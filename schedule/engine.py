@@ -209,10 +209,15 @@ def _contract_lookup(contracts):
     return lookup
 
 
+def contract_lookup():
+    """A function that gives the contract terms valid on a day, or None."""
+    return _contract_lookup(Contract.objects.all())
+
+
 def compute_days(start, end, today=None):
     """DayInfo for every date from start to end (inclusive)."""
     today = today or timezone.localdate()
-    contract_for = _contract_lookup(Contract.objects.all())
+    contract_for = contract_lookup()
     records = {d.date: d for d in Day.objects.filter(date__range=(start, end))}
     holidays = {h.date: h for h in Holiday.objects.filter(date__range=(start, end))}
     vacations = list(
@@ -494,12 +499,18 @@ class MonthSummary:
         return self.gross_total + self.km_amount
 
 
+def mileage_pay(trips):
+    """What the trips are reimbursed with, each at the rate valid on its day."""
+    contract_for = contract_lookup()
+    return money(sum((t.km * contract_for(t.date).km_rate for t in trips if contract_for(t.date)), Decimal("0")))
+
+
 def month_summary(year, month, today=None):
     today = today or timezone.localdate()
     first = date(year, month, 1)
     last = date(year, month, calendar.monthrange(year, month)[1])
     days = compute_days(first, last, today)
-    contract_for = _contract_lookup(Contract.objects.all())
+    contract_for = contract_lookup()
 
     salary = sum(
         (d.contract.monthly_salary / len(days) for d in days if d.contract is not None), Decimal("0")
@@ -507,9 +518,6 @@ def month_summary(year, month, today=None):
     extras = [e for d in days for e in d.extras]
     trips = list(Trip.objects.filter(date__range=(first, last)))
     km = sum((t.km for t in trips), Decimal("0"))
-    km_amount = sum(
-        (t.km * contract_for(t.date).km_rate for t in trips if contract_for(t.date)), Decimal("0")
-    )
     adjustments = list(Adjustment.objects.filter(date__range=(first, last)))
     payout_minutes = -sum(a.minutes for a in adjustments if a.paid_out)
     payout_amount = sum(
@@ -526,7 +534,7 @@ def month_summary(year, month, today=None):
         extra_pay=sum((e.amount for e in extras), Decimal("0")),
         trips=trips,
         km=km,
-        km_amount=money(km_amount),
+        km_amount=mileage_pay(trips),
         adjustments=adjustments,
         payout_minutes=payout_minutes,
         payout_amount=money(payout_amount),
